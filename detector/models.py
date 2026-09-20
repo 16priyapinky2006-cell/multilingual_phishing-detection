@@ -1,0 +1,14 @@
+from django.db import models
+
+class ScanHistory(models.Model):
+    email_text = models.TextField()
+    language = models.CharField(max_length=50, blank=True, null=True)
+    sender_domain = models.CharField(max_length=255, blank=True, null=True)
+    ml_score = models.FloatField(default=0.0)
+    threat_score = models.FloatField(default=0.0)
+    verdict = models.CharField(max_length=50)
+    flags = models.TextField(blank=True, null=True)  # comma-separated flags
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"{self.verdict} - {self.created_at.strftime('%Y-%m-%d %H:%M')}"

@@ -1,0 +1,8 @@
+from django.urls import path
+from . import views
+
+urlpatterns = [
+    path('', views.predict_email, name='predict_email'),
+    path('history/', views.scan_history, name='scan_history'),
+    path('analytics/', views.threat_analytics, name='threat_analytics'),
+]

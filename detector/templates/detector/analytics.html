@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Threat Analytics | PhishGuard AI</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: 'Inter', sans-serif;
+            background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 100%);
+            min-height: 100vh; padding: 0 0 60px; color: #1e293b;
+        }
+        .topbar {
+            background: rgba(15, 23, 42, 0.7); backdrop-filter: blur(10px);
+            padding: 18px 40px; display: flex; justify-content: space-between;
+            align-items: center; position: sticky; top: 0; z-index: 10;
+        }
+        .brand { color: white; font-weight: 800; font-size: 18px; }
+        .navlinks a { color: #cbd5e1; text-decoration: none; margin-left: 26px; font-weight: 600; font-size: 14px; }
+        .navlinks a:hover { color: white; }
+        .navlinks a.active { color: #60a5fa; }
+
+        .hero { text-align: center; padding: 40px 20px 25px; }
+        .hero h1 { color: white; font-size: 28px; font-weight: 800; }
+        .hero p { color: #94a3b8; font-size: 14px; margin-top: 6px; }
+
+        .container { max-width: 800px; margin: 0 auto; padding: 0 20px; }
+        .stat-row { display: flex; gap: 20px; flex-wrap: wrap; }
+        .stat-card {
+            flex: 1; min-width: 200px; background: white; border-radius: 16px;
+            padding: 26px; text-align: center; box-shadow: 0 15px 30px rgba(0,0,0,0.2);
+        }
+        .stat-card .num { font-size: 38px; font-weight: 800; }
+        .stat-card .lbl { font-size: 13px; color: #64748b; font-weight: 600; margin-top: 8px; text-transform: uppercase; letter-spacing: 0.5px; }
+        .total { color: #2563eb; }
+        .risky { color: #b91c1c; }
+        .safe { color: #15803d; }
+    </style>
+</head>
+<body>
+    <div class="topbar">
+        <div class="brand">PhishGuard AI</div>
+        <div class="navlinks">
+            <a href="{% url 'predict_email' %}">Scanner</a>
+            <a href="{% url 'scan_history' %}">History</a>
+            <a href="{% url 'threat_analytics' %}" class="active">Analytics</a>
+        </div>
+    </div>
+
+    <div class="hero">
+        <h1>Threat Analytics</h1>
+        <p>Overall detection statistics</p>
+    </div>
+
+    <div class="container">
+        <div class="stat-row">
+            <div class="stat-card"><div class="num total">{{ total }}</div><div class="lbl">Total Scans</div></div>
+            <div class="stat-card"><div class="num risky">{{ phishing_count }}</div><div class="lbl">Risky Emails</div></div>
+            <div class="stat-card"><div class="num safe">{{ safe_count }}</div><div class="lbl">Safe Emails</div></div>
+        </div>
+    </div>
+</body>
+</html>

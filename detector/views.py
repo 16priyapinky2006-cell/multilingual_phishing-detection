@@ -1,0 +1,227 @@
+import os
+import re
+import pickle
+from django.shortcuts import render
+from tensorflow.keras.models import load_model
+from tensorflow.keras.preprocessing.sequence import pad_sequences
+from .models import ScanHistory
+
+MODEL_PATH = os.path.join(os.path.dirname(__file__), "lstm_model.keras")
+TOKENIZER_PATH = os.path.join(os.path.dirname(__file__), "tokenizer.pkl")
+
+model = load_model(MODEL_PATH)
+with open(TOKENIZER_PATH, "rb") as f:
+    tokenizer = pickle.load(f)
+
+MAX_LEN = 100
+
+TRUSTED_DOMAINS = [
+    "capgemini.com", "jobs2web.com", "google.com", "microsoft.com",
+    "amazon.com", "linkedin.com", "github.com", "apple.com",
+    "naukri.com", "indeed.com", "sbi.co.in", "hdfcbank.com",
+    "icicibank.com", "axisbank.com", "jobsora.com", "glassdoor.com",
+    "monster.com", "shine.com", "timesjobs.com", "foundit.in",
+    "instahyre.com", "internshala.com",
+]
+
+URGENCY_WORDS = [
+    "urgent", "immediately", "verify your account", "suspended",
+    "click here", "act now", "limited time", "confirm your identity",
+    "your account will be closed", "password expired", "winner",
+    "claim your prize", "security alert", "verify your identity",
+    "failure to act", "account will be suspended", "unusual activity",
+    "உடனடியாக", "கணக்கு முடக்கப்படும்", "சரிபார்க்கவும்", "எச்சரிக்கை",
+    "வெంటనే", "ఖాతా నిలిపివేయబడుతుంది", "ధృవీకరించండి", "హెచ్చరిక",
+    "உடன்", "അക്കൗണ്ട് സസ്പെൻഡ്", "സ്ഥിരീകരിക്കുക", "മുന്നറിയിപ്പ്",
+]
+
+SUSPICIOUS_KEYWORDS_IN_DOMAIN = ["verify", "secure", "login", "update", "account", "confirm"]
+
+
+def detect_language(text):
+    tamil = len(re.findall(r'[\u0B80-\u0BFF]', text))
+    malayalam = len(re.findall(r'[\u0D00-\u0D7F]', text))
+    telugu = len(re.findall(r'[\u0C00-\u0C7F]', text))
+    counts = {"Tamil": tamil, "Malayalam": malayalam, "Telugu": telugu}
+    best_lang = max(counts, key=counts.get)
+    if counts[best_lang] == 0:
+        return "English"
+    return best_lang
+
+
+def extract_sender_domain(text):
+    match = re.search(r'[\w\.\-]+@([\w\-]+\.[\w\.\-]+)', text)
+    return match.group(1).lower() if match else None
+
+def is_trusted_domain(domain):
+    if not domain:
+        return False
+    return any(domain == d or domain.endswith("." + d) for d in TRUSTED_DOMAINS)
+
+def sender_risk_flags(domain):
+    flags = []
+    if not domain:
+        flags.append("No sender email detected")
+        return flags
+    if is_trusted_domain(domain):
+        flags.append(f"Sender domain '{domain}' is a verified trusted domain")
+    else:
+        flags.append(f"Sender domain '{domain}' is NOT in trusted list")
+        if any(k in domain for k in SUSPICIOUS_KEYWORDS_IN_DOMAIN):
+            flags.append("Sender domain contains suspicious keyword")
+        if domain.count("-") >= 2:
+            flags.append("Sender domain has unusual hyphen pattern")
+    return flags
+
+
+def extract_urls(text):
+    return re.findall(r'https?://([\w\-\.]+)', text)
+
+def url_threat_flags(urls):
+    flags = []
+    if not urls:
+        flags.append("No URLs found in email")
+        return flags, False
+    suspicious = False
+    for u in urls:
+        if re.match(r'^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$', u):
+            flags.append(f"URL uses raw IP address ({u}) — high risk")
+            suspicious = True
+        elif not is_trusted_domain(u):
+            flags.append(f"URL domain '{u}' is not in trusted list")
+            suspicious = True
+        else:
+            flags.append(f"URL domain '{u}' is trusted")
+    return flags, suspicious
+
+
+def urgency_flags(text):
+    return [w for w in URGENCY_WORDS if w in text.lower() or w in text]
+
+
+def predict_email(request):
+    context = {}
+
+    if request.method == "POST":
+        sender_input = request.POST.get("sender_email", "")
+        subject_input = request.POST.get("subject", "")
+        body_input = request.POST.get("body", "")
+        email_text = f"{sender_input}\nSubject: {subject_input}\n{body_input}"
+
+        language = detect_language(email_text)
+
+        sender_domain = extract_sender_domain(email_text)
+        trusted_flag = is_trusted_domain(sender_domain)
+        sender_flags = sender_risk_flags(sender_domain)
+
+        urls = extract_urls(email_text)
+        url_flags, suspicious_url = url_threat_flags(urls)
+
+        seq = tokenizer.texts_to_sequences([email_text])
+        padded = pad_sequences(seq, maxlen=MAX_LEN, padding='post', truncating='post')
+        ml_score = float(model.predict(padded, verbose=0)[0][0])
+
+        urgency_found = urgency_flags(email_text)
+
+        strong_combo_risk = suspicious_url and len(urgency_found) >= 1
+        heavy_urgency = len(urgency_found) >= 3
+
+        if trusted_flag and not suspicious_url:
+            base_result = "Legitimate"
+            ml_confidence = max(round((1 - ml_score) * 100, 2), 85.0)
+        elif strong_combo_risk or (not trusted_flag and heavy_urgency):
+            base_result = "Phishing"
+            combo_conf = 70 + (len(urgency_found) * 5) + (15 if suspicious_url else 0)
+            ml_confidence = min(round(max(combo_conf, ml_score * 100), 2), 99.0)
+        elif not trusted_flag and not suspicious_url and not urgency_found:
+            base_result = "Legitimate" if ml_score < 0.85 else "Phishing"
+            ml_confidence = round((ml_score if base_result == "Phishing" else 1 - ml_score) * 100, 2)
+        else:
+            base_result = "Phishing" if ml_score > 0.5 else "Legitimate"
+            ml_confidence = round((ml_score if base_result == "Phishing" else 1 - ml_score) * 100, 2)
+
+        indicator_matrix = [
+            {"check": "Sender domain trusted", "status": trusted_flag},
+            {"check": "Suspicious/untrusted URL present", "status": suspicious_url},
+            {"check": "Urgency/pressure wording found", "status": len(urgency_found) > 0},
+            {"check": "ML model flags as phishing", "status": ml_score > 0.5},
+        ]
+
+        explanation_parts = []
+        if trusted_flag:
+            explanation_parts.append(f"the sender domain ({sender_domain}) is verified and trusted")
+        else:
+            explanation_parts.append(f"the sender domain ({sender_domain or 'unknown'}) is not recognized as trusted")
+        if suspicious_url:
+            explanation_parts.append("the email contains links to unverified or suspicious domains")
+        if urgency_found:
+            explanation_parts.append(f"urgent/pressure language was detected ({', '.join(urgency_found[:3])})")
+        if ml_score > 0.5:
+            explanation_parts.append(f"the deep learning model scored this content as {round(ml_score*100,1)}% phishing-like")
+        else:
+            explanation_parts.append(f"the deep learning model scored this content as {round((1-ml_score)*100,1)}% legitimate-like")
+        ai_explanation = "This email was classified as " + base_result + " because " + "; ".join(explanation_parts) + "."
+
+        score = ml_score * 35
+        if not trusted_flag:
+            score += 10
+        if suspicious_url:
+            score += 25
+        score += min(len(urgency_found) * 10, 30)
+        threat_score = min(round(score, 1), 100.0)
+
+        if threat_score >= 70:
+            verdict = "High Risk"
+        elif threat_score >= 40:
+            verdict = "Medium Risk"
+        elif threat_score >= 15:
+            verdict = "Low Risk"
+        else:
+            verdict = "Safe"
+
+        all_flags = sender_flags + url_flags + [f"Urgency word: {w}" for w in urgency_found]
+        ScanHistory.objects.create(
+            email_text=email_text[:2000],
+            language=language,
+            sender_domain=sender_domain or "unknown",
+            ml_score=round(ml_score, 4),
+            threat_score=threat_score,
+            verdict=verdict,
+            flags=", ".join(all_flags),
+        )
+
+        context = {
+            "sender_input": sender_input,
+            "subject_input": subject_input,
+            "body_input": body_input,
+            "result": base_result,
+            "confidence": ml_confidence,
+            "language": language,
+            "sender_domain": sender_domain,
+            "trusted_flag": trusted_flag,
+            "sender_flags": sender_flags,
+            "url_flags": url_flags,
+            "urgency_found": urgency_found,
+            "indicator_matrix": indicator_matrix,
+            "ai_explanation": ai_explanation,
+            "threat_score": threat_score,
+            "verdict": verdict,
+        }
+
+    return render(request, "detector/index.html", context)
+
+
+def scan_history(request):
+    scans = ScanHistory.objects.all().order_by('-created_at')[:50]
+    return render(request, "detector/history.html", {"scans": scans})
+
+
+def threat_analytics(request):
+    total = ScanHistory.objects.count()
+    phishing_count = ScanHistory.objects.filter(verdict__in=["High Risk", "Medium Risk"]).count()
+    safe_count = total - phishing_count
+    return render(request, "detector/analytics.html", {
+        "total": total,
+        "phishing_count": phishing_count,
+        "safe_count": safe_count,
+    })
