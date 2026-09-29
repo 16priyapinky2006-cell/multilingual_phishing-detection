@@ -28,16 +28,17 @@
 
         .container { max-width: 950px; margin: 0 auto; padding: 0 20px; }
 
-        .stat-row { display: flex; gap: 20px; flex-wrap: wrap; margin-bottom: 20px; }
+        .stat-row { display: flex; gap: 18px; flex-wrap: wrap; margin-bottom: 20px; }
         .stat-card {
-            flex: 1; min-width: 180px; background: white; border-radius: 16px;
-            padding: 26px; text-align: center; box-shadow: 0 15px 30px rgba(0,0,0,0.2);
+            flex: 1; min-width: 160px; background: white; border-radius: 16px;
+            padding: 24px; text-align: center; box-shadow: 0 15px 30px rgba(0,0,0,0.2);
         }
-        .stat-card .num { font-size: 38px; font-weight: 800; }
-        .stat-card .lbl { font-size: 13px; color: #64748b; font-weight: 600; margin-top: 8px; text-transform: uppercase; letter-spacing: 0.5px; }
+        .stat-card .num { font-size: 34px; font-weight: 800; }
+        .stat-card .lbl { font-size: 12px; color: #64748b; font-weight: 600; margin-top: 8px; text-transform: uppercase; letter-spacing: 0.5px; }
         .total { color: #2563eb; }
-        .risky { color: #b91c1c; }
-        .safe { color: #15803d; }
+        .phishing { color: #b91c1c; }
+        .legit { color: #15803d; }
+        .highrisk { color: #ea580c; }
 
         .lang-section {
             background: white; border-radius: 16px; padding: 28px;
@@ -83,8 +84,9 @@
     <div class="container">
         <div class="stat-row">
             <div class="stat-card"><div class="num total">{{ total }}</div><div class="lbl">Total Scans</div></div>
-            <div class="stat-card"><div class="num risky">{{ phishing_count }}</div><div class="lbl">Risky Emails</div></div>
-            <div class="stat-card"><div class="num safe">{{ safe_count }}</div><div class="lbl">Safe Emails</div></div>
+            <div class="stat-card"><div class="num phishing">{{ phishing_detected }}</div><div class="lbl">Phishing Detected</div></div>
+            <div class="stat-card"><div class="num legit">{{ legitimate_count }}</div><div class="lbl">Legitimate</div></div>
+            <div class="stat-card"><div class="num highrisk">{{ high_risk_count }}</div><div class="lbl">High Risk</div></div>
         </div>
 
         <div class="lang-section">

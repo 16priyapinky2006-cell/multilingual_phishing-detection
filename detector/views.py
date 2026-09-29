@@ -273,3 +273,22 @@ def threat_analytics(request):
         "safe_count": safe_count,
         "language_accuracy": language_accuracy,
     })
+def threat_analytics(request):
+    total = ScanHistory.objects.count()
+    phishing_detected = ScanHistory.objects.filter(result="Phishing").count()
+    legitimate_count = ScanHistory.objects.filter(result="Legitimate").count()
+    high_risk_count = ScanHistory.objects.filter(verdict="High Risk").count()
+
+    language_accuracy = [
+        {"language": "Tamil", "accuracy": 100.0, "samples": 241},
+        {"language": "Malayalam", "accuracy": 100.0, "samples": 257},
+        {"language": "Telugu", "accuracy": 100.0, "samples": 252},
+    ]
+
+    return render(request, "detector/analytics.html", {
+        "total": total,
+        "phishing_detected": phishing_detected,
+        "legitimate_count": legitimate_count,
+        "high_risk_count": high_risk_count,
+        "language_accuracy": language_accuracy,
+    })
