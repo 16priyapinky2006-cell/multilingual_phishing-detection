@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Threat Analytics | PhishGuard AI</title>
+    <title>Threat Analytics | SecureMail AI</title>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <style>
         * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -26,10 +26,11 @@
         .hero h1 { color: white; font-size: 28px; font-weight: 800; }
         .hero p { color: #94a3b8; font-size: 14px; margin-top: 6px; }
 
-        .container { max-width: 800px; margin: 0 auto; padding: 0 20px; }
-        .stat-row { display: flex; gap: 20px; flex-wrap: wrap; }
+        .container { max-width: 950px; margin: 0 auto; padding: 0 20px; }
+
+        .stat-row { display: flex; gap: 20px; flex-wrap: wrap; margin-bottom: 20px; }
         .stat-card {
-            flex: 1; min-width: 200px; background: white; border-radius: 16px;
+            flex: 1; min-width: 180px; background: white; border-radius: 16px;
             padding: 26px; text-align: center; box-shadow: 0 15px 30px rgba(0,0,0,0.2);
         }
         .stat-card .num { font-size: 38px; font-weight: 800; }
@@ -37,6 +38,31 @@
         .total { color: #2563eb; }
         .risky { color: #b91c1c; }
         .safe { color: #15803d; }
+
+        .lang-section {
+            background: white; border-radius: 16px; padding: 28px;
+            box-shadow: 0 15px 30px rgba(0,0,0,0.2);
+        }
+        .lang-section h3 {
+            font-size: 15px; font-weight: 700; color: #1e293b; margin-bottom: 20px;
+            display: flex; align-items: center; gap: 8px;
+        }
+        .lang-grid { display: flex; gap: 16px; flex-wrap: wrap; }
+        .lang-card {
+            flex: 1; min-width: 160px; background: linear-gradient(160deg, #f0fdf4, #ecfdf5);
+            border: 1.5px solid #bbf7d0; border-radius: 14px; padding: 22px 18px;
+            text-align: center;
+        }
+        .lang-card .lang-name {
+            font-size: 14px; font-weight: 700; color: #334155;
+            text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 10px;
+        }
+        .lang-card .lang-acc {
+            font-size: 42px; font-weight: 800; color: #15803d; line-height: 1;
+        }
+        .lang-card .lang-samples {
+            font-size: 12px; color: #94a3b8; margin-top: 8px; font-weight: 500;
+        }
     </style>
 </head>
 <body>
@@ -50,7 +76,7 @@
     </div>
 
     <div class="hero">
-        <h1>Threat Analytics</h1>
+        <h1>📊 Threat Analytics</h1>
         <p>Overall detection statistics</p>
     </div>
 
@@ -59,6 +85,19 @@
             <div class="stat-card"><div class="num total">{{ total }}</div><div class="lbl">Total Scans</div></div>
             <div class="stat-card"><div class="num risky">{{ phishing_count }}</div><div class="lbl">Risky Emails</div></div>
             <div class="stat-card"><div class="num safe">{{ safe_count }}</div><div class="lbl">Safe Emails</div></div>
+        </div>
+
+        <div class="lang-section">
+            <h3>🌐 Per-Language Model Accuracy</h3>
+            <div class="lang-grid">
+                {% for lang in language_accuracy %}
+                    <div class="lang-card">
+                        <div class="lang-name">{{ lang.language }}</div>
+                        <div class="lang-acc">{{ lang.accuracy }}%</div>
+                        <div class="lang-samples">{{ lang.samples }} test samples</div>
+                    </div>
+                {% endfor %}
+            </div>
         </div>
     </div>
 </body>

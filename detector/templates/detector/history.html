@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Scan History | PhishGuard AI</title>
+    <title>Scan History | SecureMail AI</title>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <style>
         * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -18,9 +18,7 @@
             align-items: center; position: sticky; top: 0; z-index: 10;
         }
         .brand { color: white; font-weight: 800; font-size: 18px; }
-        .navlinks a {
-            color: #cbd5e1; text-decoration: none; margin-left: 26px; font-weight: 600; font-size: 14px;
-        }
+        .navlinks a { color: #cbd5e1; text-decoration: none; margin-left: 26px; font-weight: 600; font-size: 14px; }
         .navlinks a:hover { color: white; }
         .navlinks a.active { color: #60a5fa; }
 
@@ -59,7 +57,7 @@
     </div>
 
     <div class="hero">
-        <h1>Scan History</h1>
+        <h1>📜 Scan History</h1>
         <p>Last 50 analyzed emails</p>
     </div>
 
@@ -68,23 +66,18 @@
             {% if scans %}
             <table>
                 <tr>
-                    <th>Time</th><th>Language</th><th>Sender Domain</th><th>Threat Score</th><th>Verdict</th>
+                    <th>Date</th><th>Language</th><th>Result</th><th>Risk %</th>
                 </tr>
                 {% for s in scans %}
                 <tr>
-                    <td>{{ s.created_at|date:"d M, H:i" }}</td>
+                    <td>{{ s.created_at|date:"d M" }}</td>
                     <td>{{ s.language }}</td>
-                    <td>{{ s.sender_domain }}</td>
-                    <td>{{ s.threat_score }}/100</td>
                     <td>
-                        <span class="badge
-                            {% if s.verdict == 'Safe' %}b-safe
-                            {% elif s.verdict == 'Low Risk' %}b-low
-                            {% elif s.verdict == 'Medium Risk' %}b-medium
-                            {% else %}b-high{% endif %}">
-                            {{ s.verdict }}
+                        <span class="badge {% if s.result == 'Phishing' %}b-high{% else %}b-safe{% endif %}">
+                            {{ s.result }}
                         </span>
                     </td>
+                    <td style="font-weight:700;">{{ s.threat_score }}%</td>
                 </tr>
                 {% endfor %}
             </table>

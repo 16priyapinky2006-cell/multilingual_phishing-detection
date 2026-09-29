@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Multilingual Phishing Email Detector</title>
+    <title>SecureMail AI</title>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <style>
         * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -28,7 +28,6 @@
         .brand { color: white; font-weight: 800; font-size: 18px; display: flex; align-items: center; gap: 8px; }
         .navlinks a {
             color: #cbd5e1; text-decoration: none; margin-left: 26px; font-weight: 600; font-size: 14px;
-            transition: color .2s;
         }
         .navlinks a:hover { color: white; }
         .hero { text-align: center; padding: 50px 20px 30px; }
@@ -50,16 +49,14 @@
         textarea {
             width: 100%; height: 160px; padding: 14px; font-size: 14px;
             border: 1.5px solid #e2e8f0; border-radius: 10px; resize: vertical;
-            font-family: 'Inter', sans-serif; transition: border .2s;
+            font-family: 'Inter', sans-serif;
         }
         textarea:focus { outline: none; border-color: #2563eb; }
         button {
             margin-top: 14px; padding: 13px 28px; background: #2563eb; color: white;
             border: none; border-radius: 10px; font-size: 15px; font-weight: 700; cursor: pointer;
-            transition: background .2s, transform .1s;
         }
         button:hover { background: #1d4ed8; }
-        button:active { transform: scale(0.98); }
 
         .result-banner {
             margin-top: 22px; padding: 18px 20px; border-radius: 12px;
@@ -84,7 +81,7 @@
         }
         .panel h3 {
             font-size: 13px; font-weight: 700; color: #334155; text-transform: uppercase;
-            letter-spacing: 0.5px; margin-bottom: 10px; display: flex; align-items: center; gap: 6px;
+            letter-spacing: 0.5px; margin-bottom: 10px;
         }
         .panel ul { padding-left: 18px; font-size: 13.5px; color: #475569; line-height: 1.7; }
         .matrix-row {
@@ -97,6 +94,10 @@
         .badge-no { background: #dcfce7; color: #15803d; }
         .chip { display: inline-block; padding: 4px 10px; background: #e0e7ff; color: #3730a3; border-radius: 6px; font-size: 12px; font-weight: 600; }
         .explain-text { font-size: 14px; color: #334155; line-height: 1.7; }
+        .reasons-panel { border: 1.5px solid #fca5a5; background: #fef2f2; }
+        .reasons-panel h3 { color: #991b1b; }
+        .reasons-panel ul { list-style: none; padding-left: 0; }
+        .reasons-panel li { padding: 4px 0; color: #991b1b; font-weight: 600; }
     </style>
 </head>
 <body>
@@ -133,8 +134,19 @@
             {% if result %}
                 <div class="result-banner {% if result == 'Phishing' %}phishing{% else %}legitimate{% endif %}">
                     {% if result == 'Phishing' %}🚨{% else %}✅{% endif %}
-                    Result: {{ result }} — {{ confidence }}% confidence
+                    Prediction: {{ result|upper }} — Risk: {{ confidence }}%
                 </div>
+
+                {% if reasons %}
+                <div class="panel reasons-panel">
+                    <h3>⚠️ Reasons</h3>
+                    <ul>
+                        {% for r in reasons %}
+                        <li>⚠ {{ r }}</li>
+                        {% endfor %}
+                    </ul>
+                </div>
+                {% endif %}
 
                 <div class="score-row">
                     <div class="score-card">

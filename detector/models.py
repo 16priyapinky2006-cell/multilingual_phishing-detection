@@ -6,8 +6,9 @@ class ScanHistory(models.Model):
     sender_domain = models.CharField(max_length=255, blank=True, null=True)
     ml_score = models.FloatField(default=0.0)
     threat_score = models.FloatField(default=0.0)
+    result = models.CharField(max_length=20, default="Unknown")
     verdict = models.CharField(max_length=50)
-    flags = models.TextField(blank=True, null=True)  # comma-separated flags
+    flags = models.TextField(blank=True, null=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
