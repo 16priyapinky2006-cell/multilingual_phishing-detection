@@ -5,4 +5,5 @@ urlpatterns = [
     path('', views.predict_email, name='predict_email'),
     path('history/', views.scan_history, name='scan_history'),
     path('analytics/', views.threat_analytics, name='threat_analytics'),
+    path('report/<int:scan_id>/', views.forensic_report, name='forensic_report'),
 ]

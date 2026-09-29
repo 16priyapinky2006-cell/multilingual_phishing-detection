@@ -112,7 +112,7 @@
 
     <div class="hero">
         <h1>Multilingual Phishing Email Detector</h1>
-        <p>Tamil · Malayalam · Telugu · English — AI-powered threat analysis</p>
+        <p>Tamil · Malayalam · Telugu  — AI-powered threat analysis</p>
     </div>
 
     <div class="container">
@@ -181,9 +181,20 @@
 
                 <div class="panel">
                     <h3>🔗 URL Threat Intelligence</h3>
+
                     <ul>{% for f in url_flags %}<li>{{ f }}</li>{% endfor %}</ul>
                 </div>
-
+                                <div class="panel">
+                    <h3>🔗 URL Analysis Pipeline</h3>
+                    {% for step in url_pipeline %}
+                        <div class="matrix-row">
+                            <span>{{ step.stage }}</span>
+                            <span class="badge {% if step.risk %}badge-yes{% else %}badge-no{% endif %}" style="font-size:11px;">
+                                {{ step.result }}
+                            </span>
+                        </div>
+                    {% endfor %}
+                </div>
                 <div class="panel">
                     <h3>📋 Threat Indicator Matrix</h3>
                     {% for row in indicator_matrix %}

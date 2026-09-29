@@ -1,3 +1,6 @@
+from django.utils.html import escape
+from django.utils.safestring import mark_safe
+from django.shortcuts import get_object_or_404
 import os
 import re
 import pickle
@@ -113,7 +116,81 @@ def url_threat_flags(urls):
 
 def urgency_flags(text):
     return [w for w in URGENCY_WORDS if w in text.lower() or w in text]
+def highlight_text(text, words):
+    escaped = escape(text)
+    for w in sorted(set(words), key=len, reverse=True):
+        if not w:
+            continue
+        pattern = re.escape(escape(w))
+        escaped = re.sub(f'({pattern})', r'<mark style="background:#fef08a; padding:1px 3px; border-radius:3px;">\1</mark>', escaped, flags=re.IGNORECASE)
+    return mark_safe(escaped)
 
+
+def get_safety_recommendation(verdict):
+    if verdict == "High Risk":
+        return "Do not click any links or reply. Delete this email immediately and report it to your IT/security team."
+    elif verdict == "Medium Risk":
+        return "Exercise caution. Verify the sender through an official channel before taking any action."
+    elif verdict == "Low Risk":
+        return "Appears mostly safe, but double-check the sender before sharing sensitive or financial information."
+    else:
+        return "This email appears legitimate. No immediate action needed."
+def url_analysis_pipeline(urls, trusted_domains_list):
+    steps = []
+
+    # Step 1: URL Detected
+    if not urls:
+        steps.append({"stage": "URL Detected", "result": "No URL found", "risk": False})
+        return steps
+
+    steps.append({"stage": "URL Detected", "result": f"{len(urls)} URL(s) found: {', '.join(urls[:2])}", "risk": False})
+
+    # Step 2: Domain Analysis
+    domain = urls[0]
+    is_trusted = any(domain == d or domain.endswith("." + d) for d in trusted_domains_list)
+    steps.append({
+        "stage": "Domain Analysis",
+        "result": f"'{domain}' is {'a trusted' if is_trusted else 'an untrusted'} domain",
+        "risk": not is_trusted
+    })
+
+    # Step 3: Suspicious Pattern
+    suspicious_keywords = ["verify", "secure", "login", "update", "account", "confirm"]
+    is_ip = bool(re.match(r'^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$', domain))
+    has_keyword = any(k in domain for k in suspicious_keywords)
+    many_hyphens = domain.count("-") >= 2
+    pattern_found = is_ip or has_keyword or many_hyphens
+    reasons = []
+    if is_ip: reasons.append("raw IP address")
+    if has_keyword: reasons.append("suspicious keyword")
+    if many_hyphens: reasons.append("excessive hyphens")
+    steps.append({
+        "stage": "Suspicious Pattern",
+        "result": ", ".join(reasons) if reasons else "No suspicious pattern detected",
+        "risk": pattern_found
+    })
+
+    # Step 4: Threat Classification
+    if is_trusted and not pattern_found:
+        classification = "Safe URL"
+        risk4 = False
+    elif pattern_found:
+        classification = "High-Risk URL"
+        risk4 = True
+    else:
+        classification = "Unverified URL"
+        risk4 = True
+    steps.append({"stage": "Threat Classification", "result": classification, "risk": risk4})
+
+    # Step 5: Risk Score
+    url_risk_score = 0
+    if not is_trusted: url_risk_score += 30
+    if pattern_found: url_risk_score += 50
+    if is_ip: url_risk_score += 20
+    url_risk_score = min(url_risk_score, 100)
+    steps.append({"stage": "Risk Score", "result": f"{url_risk_score}/100", "risk": url_risk_score >= 50})
+
+    return steps
 def financial_flags(text):
     return [w for w in FINANCIAL_KEYWORDS if w in text.lower() or w in text]
 
@@ -136,7 +213,7 @@ def predict_email(request):
 
         urls = extract_urls(email_text)
         url_flags, suspicious_url = url_threat_flags(urls)
-
+        url_pipeline = url_analysis_pipeline(urls, TRUSTED_DOMAINS)
         seq = tokenizer.texts_to_sequences([email_text])
         padded = pad_sequences(seq, maxlen=MAX_LEN, padding='post', truncating='post')
         ml_score = float(model.predict(padded, verbose=0)[0][0])
@@ -239,6 +316,7 @@ def predict_email(request):
             "trusted_flag": trusted_flag,
             "sender_flags": sender_flags,
             "url_flags": url_flags,
+            "url_pipeline": url_pipeline,
             "urgency_found": urgency_found,
             "financial_found": financial_found,
             "reasons": reasons,
@@ -292,3 +370,50 @@ def threat_analytics(request):
         "high_risk_count": high_risk_count,
         "language_accuracy": language_accuracy,
     })
+def forensic_report(request, scan_id):
+    scan = get_object_or_404(ScanHistory, id=scan_id)
+
+    urgency_found = urgency_flags(scan.email_text)
+    financial_found = financial_flags(scan.email_text)
+    urls = extract_urls(scan.email_text)
+    url_flags, suspicious_url = url_threat_flags(urls)
+    trusted_flag = is_trusted_domain(scan.sender_domain)
+    unknown_pattern = unknown_sender_pattern(scan.sender_domain, trusted_flag)
+
+    reasons = []
+    if urgency_found:
+        reasons.append("Urgency detected")
+    if suspicious_url:
+        reasons.append("Suspicious URL")
+    if financial_found:
+        reasons.append("Financial keywords")
+    if unknown_pattern:
+        reasons.append("Unknown sender pattern")
+
+    threat_indicators = [
+        {"check": "Sender domain trusted", "status": trusted_flag},
+        {"check": "Suspicious/untrusted URL present", "status": suspicious_url},
+        {"check": "Urgency/pressure wording found", "status": len(urgency_found) > 0},
+        {"check": "Financial keywords found", "status": len(financial_found) > 0},
+        {"check": "Unknown sender pattern", "status": unknown_pattern},
+    ]
+
+    highlighted = highlight_text(scan.email_text, urgency_found + financial_found)
+
+    ai_explanation = (
+        f"This email was classified as {scan.result} because the sender domain "
+        f"({scan.sender_domain}) is {'verified and trusted' if trusted_flag else 'not recognized as trusted'}"
+        f"{'; urgent/pressure language was detected' if urgency_found else ''}"
+        f"{'; financial keywords were detected' if financial_found else ''}"
+        f"{'; the email links to unverified domains' if suspicious_url else ''}."
+    )
+
+    context = {
+        "scan": scan,
+        "reasons": reasons,
+        "threat_indicators": threat_indicators,
+        "highlighted": highlighted,
+        "ai_explanation": ai_explanation,
+        "recommendation": get_safety_recommendation(scan.verdict),
+    }
+    return render(request, "detector/forensic_report.html", context)

@@ -64,9 +64,9 @@
     <div class="container">
         <div class="card">
             {% if scans %}
-            <table>
+                        <table>
                 <tr>
-                    <th>Date</th><th>Language</th><th>Result</th><th>Risk %</th>
+                    <th>Date</th><th>Language</th><th>Result</th><th>Risk %</th><th></th>
                 </tr>
                 {% for s in scans %}
                 <tr>
@@ -78,6 +78,7 @@
                         </span>
                     </td>
                     <td style="font-weight:700;">{{ s.threat_score }}%</td>
+                    <td><a href="{% url 'forensic_report' s.id %}" style="color:#2563eb; font-weight:600; text-decoration:none; font-size:13px;">View Report →</a></td>
                 </tr>
                 {% endfor %}
             </table>
