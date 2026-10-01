@@ -64,6 +64,26 @@
         .lang-card .lang-samples {
             font-size: 12px; color: #94a3b8; margin-top: 8px; font-weight: 500;
         }
+                .dashboard-box {
+            background: #0f172a; border-radius: 16px; padding: 0;
+            box-shadow: 0 15px 30px rgba(0,0,0,0.3); overflow: hidden;
+            margin-bottom: 20px; border: 1px solid #334155;
+        }
+        .dashboard-header {
+            background: #1e293b; padding: 14px 24px; color: #60a5fa;
+            font-weight: 800; font-size: 14px; letter-spacing: 1px;
+            text-align: center; border-bottom: 1px solid #334155;
+        }
+        .dashboard-row {
+            display: flex; justify-content: space-between; padding: 14px 24px;
+            border-bottom: 1px solid #1e293b; font-family: 'Courier New', monospace;
+        }
+        .dashboard-row:last-child { border-bottom: none; }
+        .dashboard-label { color: #94a3b8; font-size: 14px; }
+        .dashboard-value { color: #f1f5f9; font-weight: 700; font-size: 15px; }
+        .dashboard-value.danger { color: #f87171; }
+        .dashboard-value.safe { color: #4ade80; }
+        .dashboard-value.warn { color: #fbbf24; }
     </style>
 </head>
 <body>
@@ -82,6 +102,25 @@
     </div>
 
     <div class="container">
+                <div class="dashboard-box">
+            <div class="dashboard-header">🛡️ SECURITY DASHBOARD</div>
+            <div class="dashboard-row">
+                <span class="dashboard-label">Total Scans</span>
+                <span class="dashboard-value">{{ total }}</span>
+            </div>
+            <div class="dashboard-row">
+                <span class="dashboard-label">Threats Found</span>
+                <span class="dashboard-value danger">{{ phishing_detected }}</span>
+            </div>
+            <div class="dashboard-row">
+                <span class="dashboard-label">Safe Messages</span>
+                <span class="dashboard-value safe">{{ legitimate_count }}</span>
+            </div>
+            <div class="dashboard-row">
+                <span class="dashboard-label">Avg. Risk</span>
+                <span class="dashboard-value warn">{{ avg_risk }}%</span>
+            </div>
+        </div>
         <div class="stat-row">
             <div class="stat-card"><div class="num total">{{ total }}</div><div class="lbl">Total Scans</div></div>
             <div class="stat-card"><div class="num phishing">{{ phishing_detected }}</div><div class="lbl">Phishing Detected</div></div>

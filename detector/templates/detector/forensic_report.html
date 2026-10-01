@@ -74,6 +74,7 @@
 
     <div class="container">
         <a href="{% url 'scan_history' %}" class="back-link">← Back to History</a>
+                <a href="{% url 'forensic_report_pdf' scan.id %}" style="display:inline-block; margin-bottom:16px; margin-left:12px; background:#2563eb; color:white; padding:8px 18px; border-radius:8px; text-decoration:none; font-size:13px; font-weight:700;">⬇ Download PDF Report</a>
 
         <div class="card">
             <div class="result-banner {% if scan.result == 'Phishing' %}phishing{% else %}legitimate{% endif %}">
@@ -119,9 +120,14 @@
                 <p style="font-size:14px; color:#334155; line-height:1.7;">{{ ai_explanation }}</p>
             </div>
 
-            <div class="panel">
-                <h3>🛡️ Safety Recommendation</h3>
-                <div class="recommendation-box">{{ recommendation }}</div>
+            <div class="panel" style="border-color:#fca5a5; background:#fef2f2;">
+                <h3 style="color:#991b1b;">{{ recommendation.title }}</h3>
+                <p style="font-size:13px; font-weight:700; color:#991b1b; margin-bottom:8px;">Recommendation:</p>
+                <ul style="padding-left:18px; font-size:14px; color:#7f1d1d; line-height:1.9;">
+                    {% for point in recommendation.points %}
+                        <li>{{ point }}</li>
+                    {% endfor %}
+                </ul>
             </div>
         </div>
     </div>

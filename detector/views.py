@@ -1,12 +1,19 @@
-from django.utils.html import escape
-from django.utils.safestring import mark_safe
-from django.shortcuts import get_object_or_404
 import os
 import re
+import io
 import pickle
-from django.shortcuts import render
+from django.shortcuts import render, get_object_or_404
+from django.http import HttpResponse
+from django.utils.html import escape
+from django.utils.safestring import mark_safe
+from django.db.models import Avg
 from tensorflow.keras.models import load_model
 from tensorflow.keras.preprocessing.sequence import pad_sequences
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.units import mm
+from reportlab.lib import colors
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from .models import ScanHistory
 
 MODEL_PATH = os.path.join(os.path.dirname(__file__), "lstm_model.keras")
@@ -113,39 +120,14 @@ def url_threat_flags(urls):
             flags.append(f"URL domain '{u}' is trusted")
     return flags, suspicious
 
-
-def urgency_flags(text):
-    return [w for w in URGENCY_WORDS if w in text.lower() or w in text]
-def highlight_text(text, words):
-    escaped = escape(text)
-    for w in sorted(set(words), key=len, reverse=True):
-        if not w:
-            continue
-        pattern = re.escape(escape(w))
-        escaped = re.sub(f'({pattern})', r'<mark style="background:#fef08a; padding:1px 3px; border-radius:3px;">\1</mark>', escaped, flags=re.IGNORECASE)
-    return mark_safe(escaped)
-
-
-def get_safety_recommendation(verdict):
-    if verdict == "High Risk":
-        return "Do not click any links or reply. Delete this email immediately and report it to your IT/security team."
-    elif verdict == "Medium Risk":
-        return "Exercise caution. Verify the sender through an official channel before taking any action."
-    elif verdict == "Low Risk":
-        return "Appears mostly safe, but double-check the sender before sharing sensitive or financial information."
-    else:
-        return "This email appears legitimate. No immediate action needed."
 def url_analysis_pipeline(urls, trusted_domains_list):
     steps = []
-
-    # Step 1: URL Detected
     if not urls:
         steps.append({"stage": "URL Detected", "result": "No URL found", "risk": False})
         return steps
 
     steps.append({"stage": "URL Detected", "result": f"{len(urls)} URL(s) found: {', '.join(urls[:2])}", "risk": False})
 
-    # Step 2: Domain Analysis
     domain = urls[0]
     is_trusted = any(domain == d or domain.endswith("." + d) for d in trusted_domains_list)
     steps.append({
@@ -154,7 +136,6 @@ def url_analysis_pipeline(urls, trusted_domains_list):
         "risk": not is_trusted
     })
 
-    # Step 3: Suspicious Pattern
     suspicious_keywords = ["verify", "secure", "login", "update", "account", "confirm"]
     is_ip = bool(re.match(r'^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$', domain))
     has_keyword = any(k in domain for k in suspicious_keywords)
@@ -170,7 +151,6 @@ def url_analysis_pipeline(urls, trusted_domains_list):
         "risk": pattern_found
     })
 
-    # Step 4: Threat Classification
     if is_trusted and not pattern_found:
         classification = "Safe URL"
         risk4 = False
@@ -182,7 +162,6 @@ def url_analysis_pipeline(urls, trusted_domains_list):
         risk4 = True
     steps.append({"stage": "Threat Classification", "result": classification, "risk": risk4})
 
-    # Step 5: Risk Score
     url_risk_score = 0
     if not is_trusted: url_risk_score += 30
     if pattern_found: url_risk_score += 50
@@ -191,8 +170,62 @@ def url_analysis_pipeline(urls, trusted_domains_list):
     steps.append({"stage": "Risk Score", "result": f"{url_risk_score}/100", "risk": url_risk_score >= 50})
 
     return steps
+
+
+def urgency_flags(text):
+    return [w for w in URGENCY_WORDS if w in text.lower() or w in text]
+
 def financial_flags(text):
     return [w for w in FINANCIAL_KEYWORDS if w in text.lower() or w in text]
+
+def highlight_text(text, words):
+    escaped = escape(text)
+    for w in sorted(set(words), key=len, reverse=True):
+        if not w:
+            continue
+        pattern = re.escape(escape(w))
+        escaped = re.sub(f'({pattern})', r'<mark style="background:#fef08a; padding:1px 3px; border-radius:3px;">\1</mark>', escaped, flags=re.IGNORECASE)
+    return mark_safe(escaped)
+
+def get_safety_recommendation(verdict):
+    if verdict == "High Risk":
+        return {
+            "title": "⚠ HIGH RISK MESSAGE",
+            "points": [
+                "Do not click the attached link",
+                "Do not share OTP/password",
+                "Verify the sender independently",
+                "Report the message as spam",
+            ]
+        }
+    elif verdict == "Medium Risk":
+        return {
+            "title": "⚠ MEDIUM RISK MESSAGE",
+            "points": [
+                "Avoid clicking links until verified",
+                "Do not share personal or financial details",
+                "Contact the sender through an official channel",
+                "Mark as suspicious if unsure",
+            ]
+        }
+    elif verdict == "Low Risk":
+        return {
+            "title": "⚠ LOW RISK MESSAGE",
+            "points": [
+                "Double-check the sender's email address",
+                "Avoid sharing sensitive information",
+                "Proceed with normal caution",
+            ]
+        }
+    else:
+        return {
+            "title": "✅ SAFE MESSAGE",
+            "points": [
+                "No suspicious indicators found",
+                "Sender domain is verified and trusted",
+                "No immediate action needed",
+            ]
+        }
 
 
 def predict_email(request):
@@ -214,6 +247,7 @@ def predict_email(request):
         urls = extract_urls(email_text)
         url_flags, suspicious_url = url_threat_flags(urls)
         url_pipeline = url_analysis_pipeline(urls, TRUSTED_DOMAINS)
+
         seq = tokenizer.texts_to_sequences([email_text])
         padded = pad_sequences(seq, maxlen=MAX_LEN, padding='post', truncating='post')
         ml_score = float(model.predict(padded, verbose=0)[0][0])
@@ -293,6 +327,8 @@ def predict_email(request):
         else:
             verdict = "Safe"
 
+        recommendation = get_safety_recommendation(verdict)
+
         all_flags = sender_flags + url_flags + [f"Urgency word: {w}" for w in urgency_found] + [f"Financial word: {w}" for w in financial_found]
         ScanHistory.objects.create(
             email_text=email_text[:2000],
@@ -324,6 +360,7 @@ def predict_email(request):
             "ai_explanation": ai_explanation,
             "threat_score": threat_score,
             "verdict": verdict,
+            "recommendation": recommendation,
         }
 
     return render(request, "detector/index.html", context)
@@ -336,26 +373,12 @@ def scan_history(request):
 
 def threat_analytics(request):
     total = ScanHistory.objects.count()
-    phishing_count = ScanHistory.objects.filter(verdict__in=["High Risk", "Medium Risk"]).count()
-    safe_count = total - phishing_count
-
-    language_accuracy = [
-        {"language": "Tamil", "accuracy": 100.0, "samples": 241},
-        {"language": "Malayalam", "accuracy": 100.0, "samples": 257},
-        {"language": "Telugu", "accuracy": 100.0, "samples": 252},
-    ]
-
-    return render(request, "detector/analytics.html", {
-        "total": total,
-        "phishing_count": phishing_count,
-        "safe_count": safe_count,
-        "language_accuracy": language_accuracy,
-    })
-def threat_analytics(request):
-    total = ScanHistory.objects.count()
     phishing_detected = ScanHistory.objects.filter(result="Phishing").count()
     legitimate_count = ScanHistory.objects.filter(result="Legitimate").count()
     high_risk_count = ScanHistory.objects.filter(verdict="High Risk").count()
+
+    avg_risk = ScanHistory.objects.aggregate(avg=Avg('threat_score'))['avg'] or 0
+    avg_risk = round(avg_risk, 1)
 
     language_accuracy = [
         {"language": "Tamil", "accuracy": 100.0, "samples": 241},
@@ -368,8 +391,11 @@ def threat_analytics(request):
         "phishing_detected": phishing_detected,
         "legitimate_count": legitimate_count,
         "high_risk_count": high_risk_count,
+        "avg_risk": avg_risk,
         "language_accuracy": language_accuracy,
     })
+
+
 def forensic_report(request, scan_id):
     scan = get_object_or_404(ScanHistory, id=scan_id)
 
@@ -417,3 +443,83 @@ def forensic_report(request, scan_id):
         "recommendation": get_safety_recommendation(scan.verdict),
     }
     return render(request, "detector/forensic_report.html", context)
+
+
+def forensic_report_pdf(request, scan_id):
+    scan = get_object_or_404(ScanHistory, id=scan_id)
+
+    urgency_found = urgency_flags(scan.email_text)
+    financial_found = financial_flags(scan.email_text)
+    urls = extract_urls(scan.email_text)
+    url_flags, suspicious_url = url_threat_flags(urls)
+    trusted_flag = is_trusted_domain(scan.sender_domain)
+    unknown_pattern = unknown_sender_pattern(scan.sender_domain, trusted_flag)
+
+    reasons = []
+    if urgency_found: reasons.append("Urgency detected")
+    if suspicious_url: reasons.append("Suspicious URL")
+    if financial_found: reasons.append("Financial keywords")
+    if unknown_pattern: reasons.append("Unknown sender pattern")
+
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(buffer, pagesize=A4, topMargin=20*mm, bottomMargin=20*mm)
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle('TitleStyle', parent=styles['Title'], fontSize=18, textColor=colors.HexColor('#1e3a8a'))
+    heading_style = ParagraphStyle('HeadingStyle', parent=styles['Heading2'], fontSize=12, textColor=colors.HexColor('#1e293b'), spaceBefore=14, spaceAfter=6)
+    normal_style = styles['Normal']
+
+    elements = []
+    elements.append(Paragraph("🛡️ SecureMail AI — Forensic Report", title_style))
+    elements.append(Spacer(1, 10))
+
+    result_color = colors.HexColor('#b91c1c') if scan.result == "Phishing" else colors.HexColor('#15803d')
+    result_style = ParagraphStyle('ResultStyle', parent=styles['Heading2'], textColor=result_color)
+    elements.append(Paragraph(f"Classification: {scan.result.upper()}", result_style))
+    elements.append(Spacer(1, 10))
+
+    meta_data = [
+        ["Scan ID", f"#{scan.id}"],
+        ["Date & Time", scan.created_at.strftime("%d %b %Y, %H:%M")],
+        ["Detected Language", scan.language],
+        ["Sender Domain", scan.sender_domain or "Unknown"],
+        ["Risk Score", f"{scan.threat_score}/100"],
+        ["Verdict", scan.verdict],
+    ]
+    meta_table = Table(meta_data, colWidths=[150, 300])
+    meta_table.setStyle(TableStyle([
+        ('BACKGROUND', (0,0), (0,-1), colors.HexColor('#f1f5f9')),
+        ('GRID', (0,0), (-1,-1), 0.5, colors.HexColor('#e2e8f0')),
+        ('FONTSIZE', (0,0), (-1,-1), 10),
+        ('PADDING', (0,0), (-1,-1), 8),
+    ]))
+    elements.append(meta_table)
+
+    elements.append(Paragraph("⚠️ Threat Indicators", heading_style))
+    if reasons:
+        for r in reasons:
+            elements.append(Paragraph(f"• {r}", normal_style))
+    else:
+        elements.append(Paragraph("No threat indicators found.", normal_style))
+
+    elements.append(Paragraph("🤖 AI Explanation", heading_style))
+    explanation = (
+        f"This email was classified as {scan.result} because the sender domain "
+        f"({scan.sender_domain}) is {'verified and trusted' if trusted_flag else 'not recognized as trusted'}"
+        f"{'; urgent/pressure language was detected' if urgency_found else ''}"
+        f"{'; financial keywords were detected' if financial_found else ''}"
+        f"{'; the email links to unverified domains' if suspicious_url else ''}."
+    )
+    elements.append(Paragraph(explanation, normal_style))
+
+    elements.append(Paragraph("🛡️ Safety Recommendation", heading_style))
+    rec = get_safety_recommendation(scan.verdict)
+    elements.append(Paragraph(rec["title"], normal_style))
+    for point in rec["points"]:
+        elements.append(Paragraph(f"• {point}", normal_style))
+
+    doc.build(elements)
+    buffer.seek(0)
+
+    response = HttpResponse(buffer, content_type='application/pdf')
+    response['Content-Disposition'] = f'attachment; filename="forensic_report_scan_{scan.id}.pdf"'
+    return response
