@@ -9,6 +9,7 @@ class ScanHistory(models.Model):
     result = models.CharField(max_length=20, default="Unknown")
     verdict = models.CharField(max_length=50)
     flags = models.TextField(blank=True, null=True)
+    reported_false_positive = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
