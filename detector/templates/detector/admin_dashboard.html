@@ -4,21 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Admin Dashboard | SecureMail AI</title>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    {% include "detector/_head_styles.html" %}
     <style>
-        * { box-sizing: border-box; margin: 0; padding: 0; }
-        body { font-family: 'Inter', sans-serif; background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 100%); min-height: 100vh; padding: 0 0 60px; color: #1e293b; }
-        .topbar { background: rgba(15, 23, 42, 0.7); backdrop-filter: blur(10px); padding: 18px 40px; display: flex; justify-content: space-between; align-items: center; position: sticky; top: 0; z-index: 10; }
-        .brand { color: white; font-weight: 800; font-size: 18px; }
-        .navlinks { display: flex; align-items: center; }
-        .navlinks a { color: #cbd5e1; text-decoration: none; margin-left: 26px; font-weight: 600; font-size: 14px; }
-        .navlinks a:hover { color: white; }
-        .navlinks a.active { color: #60a5fa; }
-        .navlinks a.logout { color: #f87171; }
-        .nav-user { color: #94a3b8; font-size: 13px; margin-left: 26px; font-weight: 600; }
-        .hero { text-align: center; padding: 40px 20px 25px; }
-        .hero h1 { color: white; font-size: 28px; font-weight: 800; }
-        .hero p { color: #94a3b8; font-size: 14px; margin-top: 6px; }
         .container { max-width: 1000px; margin: 0 auto; padding: 0 20px; }
         .stat-row { display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
         .stat-card { flex: 1; min-width: 150px; background: white; border-radius: 16px; padding: 22px; text-align: center; box-shadow: 0 15px 30px rgba(0,0,0,0.2); }
@@ -47,18 +34,7 @@
     </style>
 </head>
 <body>
-    <div class="topbar">
-        <div class="brand">🛡️ SecureMail AI</div>
-        <div class="navlinks">
-            <a href="{% url 'predict_email' %}">Scanner</a>
-            <a href="{% url 'scan_history' %}">History</a>
-            <a href="{% url 'threat_analytics' %}">Analytics</a>
-            <a href="{% url 'admin_dashboard' %}" class="active">Admin</a>
-            <a href="/admin/">Django Admin</a>
-            <span class="nav-user">👤 {{ user.username }}</span>
-            <a href="{% url 'user_logout' %}" class="logout">Logout</a>
-        </div>
-    </div>
+    {% include "detector/_navbar.html" with active="dashboard" %}
 
     <div class="hero">
         <h1>⚙️ Admin Dashboard</h1>

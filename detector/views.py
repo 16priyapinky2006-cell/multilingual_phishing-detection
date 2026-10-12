@@ -3,19 +3,17 @@ import re
 import io
 import pickle
 from datetime import timedelta
+from functools import wraps
 from django.shortcuts import render, get_object_or_404, redirect
 from django.http import HttpResponse, Http404
 from django.utils import timezone
 from django.utils.html import escape
-from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.safestring import mark_safe
 from django.db.models import Avg
 from django.views.decorators.http import require_POST
 from django.contrib.auth import login, logout
-from django.contrib.auth.decorators import login_required
 from django.contrib.auth.forms import AuthenticationForm, UserCreationForm
 from django.contrib.auth.models import User
-from django.contrib.admin.views.decorators import staff_member_required
 from tensorflow.keras.models import load_model
 from tensorflow.keras.preprocessing.sequence import pad_sequences
 from reportlab.lib.pagesizes import A4
@@ -64,7 +62,49 @@ FINANCIAL_KEYWORDS = [
 SUSPICIOUS_KEYWORDS_IN_DOMAIN = ["verify", "secure", "login", "update", "account", "confirm"]
 
 
-# ---------------- helpers ----------------
+# ======================= access control =======================
+
+def user_required(view_func):
+    """Only logged-in NORMAL users. Admin is sent to the admin dashboard."""
+    @wraps(view_func)
+    def _wrapped(request, *args, **kwargs):
+        if not request.user.is_authenticated:
+            return redirect('user_login')
+        if request.user.is_staff:
+            return redirect('admin_dashboard')
+        return view_func(request, *args, **kwargs)
+    return _wrapped
+
+
+def admin_required(view_func):
+    """Only logged-in STAFF (admin) accounts."""
+    @wraps(view_func)
+    def _wrapped(request, *args, **kwargs):
+        if not request.user.is_authenticated or not request.user.is_staff:
+            return redirect('admin_login')
+        return view_func(request, *args, **kwargs)
+    return _wrapped
+
+
+def any_login_required(view_func):
+    """Any logged-in account (user or admin)."""
+    @wraps(view_func)
+    def _wrapped(request, *args, **kwargs):
+        if not request.user.is_authenticated:
+            return redirect('home')
+        return view_func(request, *args, **kwargs)
+    return _wrapped
+
+
+def get_scan_for_user(request, scan_id):
+    """Normal users can open only their own scans. Admin can open any."""
+    scan = get_object_or_404(ScanHistory, id=scan_id)
+    if not request.user.is_staff and scan.user_id != request.user.id:
+        raise Http404("Scan not found")
+    return scan
+
+
+# ======================= detection helpers =======================
 
 def detect_language(text):
     tamil = len(re.findall(r'[\u0B80-\u0BFF]', text))
@@ -223,54 +263,103 @@ def get_safety_recommendation(verdict):
             "No immediate action needed",
         ]}
 
-def get_scan_for_user(request, scan_id):
-    """Normal users can open only their own scans. Staff can open any."""
-    scan = get_object_or_404(ScanHistory, id=scan_id)
-    if not request.user.is_staff and scan.user_id != request.user.id:
-        raise Http404("Scan not found")
-    return scan
+
+def build_analytics(qs, scope):
+    total = qs.count()
+    phishing_detected = qs.filter(result="Phishing").count()
+    legitimate_count = qs.filter(result="Legitimate").count()
+    high_risk_count = qs.filter(verdict="High Risk").count()
+    avg_risk = round(qs.aggregate(avg=Avg('threat_score'))['avg'] or 0, 1)
+
+    language_accuracy = [
+        {"language": "Tamil", "accuracy": 100.0, "samples": 241},
+        {"language": "Malayalam", "accuracy": 100.0, "samples": 257},
+        {"language": "Telugu", "accuracy": 100.0, "samples": 252},
+    ]
+    return {
+        "scope": scope,
+        "total": total,
+        "phishing_detected": phishing_detected,
+        "legitimate_count": legitimate_count,
+        "high_risk_count": high_risk_count,
+        "avg_risk": avg_risk,
+        "language_accuracy": language_accuracy,
+    }
 
 
-# ---------------- authentication ----------------
+# ======================= landing + authentication =======================
+
+def home(request):
+    """Landing page: choose User or Admin."""
+    if request.user.is_authenticated:
+        return redirect('admin_dashboard' if request.user.is_staff else 'predict_email')
+    return render(request, "detector/home.html")
+
+
+def user_login(request):
+    if request.user.is_authenticated and not request.user.is_staff:
+        return redirect('predict_email')
+    error = None
+    if request.method == "POST":
+        form = AuthenticationForm(request, data=request.POST)
+        if form.is_valid():
+            account = form.get_user()
+            if account.is_staff:
+                error = "This is an admin account. Please use the Admin Login."
+            else:
+                login(request, account)
+                return redirect('predict_email')
+        else:
+            error = "Invalid username or password."
+    return render(request, "detector/login.html", {
+        "role": "user", "error": error,
+        "username": request.POST.get("username", ""),
+    })
+
+
+def admin_login(request):
+    if request.user.is_authenticated and request.user.is_staff:
+        return redirect('admin_dashboard')
+    error = None
+    if request.method == "POST":
+        form = AuthenticationForm(request, data=request.POST)
+        if form.is_valid():
+            account = form.get_user()
+            if not account.is_staff:
+                error = "This account does not have admin access. Please use the User Login."
+            else:
+                login(request, account)
+                return redirect('admin_dashboard')
+        else:
+            error = "Invalid admin username or password."
+    return render(request, "detector/login.html", {
+        "role": "admin", "error": error,
+        "username": request.POST.get("username", ""),
+    })
+
 
 def signup_view(request):
-    if request.user.is_authenticated:
+    if request.user.is_authenticated and not request.user.is_staff:
         return redirect('predict_email')
     if request.method == "POST":
         form = UserCreationForm(request.POST)
         if form.is_valid():
-            user = form.save()
-            login(request, user)
+            account = form.save()
+            login(request, account)
             return redirect('predict_email')
     else:
         form = UserCreationForm()
     return render(request, "detector/signup.html", {"form": form})
 
 
-def login_view(request):
-    if request.user.is_authenticated:
-        return redirect('predict_email')
-    next_url = request.GET.get('next') or request.POST.get('next') or ''
-    if request.method == "POST":
-        form = AuthenticationForm(request, data=request.POST)
-        if form.is_valid():
-            login(request, form.get_user())
-            if next_url and url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()}):
-                return redirect(next_url)
-            return redirect('predict_email')
-    else:
-        form = AuthenticationForm()
-    return render(request, "detector/login.html", {"form": form, "next": next_url})
-
-
-def user_logout(request):
+def logout_view(request):
     logout(request)
-    return redirect('login')
+    return redirect('home')
 
 
-# ---------------- main app ----------------
+# ======================= USER area =======================
 
-@login_required
+@user_required
 def predict_email(request):
     context = {}
 
@@ -411,50 +500,30 @@ def predict_email(request):
     return render(request, "detector/index.html", context)
 
 
-@login_required
+@user_required
 def scan_history(request):
-    if request.user.is_staff:
-        scans = ScanHistory.objects.select_related('user').order_by('-created_at')[:50]
-    else:
-        scans = ScanHistory.objects.filter(user=request.user).order_by('-created_at')[:50]
+    scans = ScanHistory.objects.filter(user=request.user).order_by('-created_at')[:50]
     return render(request, "detector/history.html", {"scans": scans})
 
 
-@login_required
+@user_required
 def threat_analytics(request):
-    if request.user.is_staff:
-        qs = ScanHistory.objects.all()
-        scope = "All users"
-    else:
-        qs = ScanHistory.objects.filter(user=request.user)
-        scope = "Your scans"
-
-    total = qs.count()
-    phishing_detected = qs.filter(result="Phishing").count()
-    legitimate_count = qs.filter(result="Legitimate").count()
-    high_risk_count = qs.filter(verdict="High Risk").count()
-
-    avg_risk = qs.aggregate(avg=Avg('threat_score'))['avg'] or 0
-    avg_risk = round(avg_risk, 1)
-
-    language_accuracy = [
-        {"language": "Tamil", "accuracy": 100.0, "samples": 241},
-        {"language": "Malayalam", "accuracy": 100.0, "samples": 257},
-        {"language": "Telugu", "accuracy": 100.0, "samples": 252},
-    ]
-
-    return render(request, "detector/analytics.html", {
-        "scope": scope,
-        "total": total,
-        "phishing_detected": phishing_detected,
-        "legitimate_count": legitimate_count,
-        "high_risk_count": high_risk_count,
-        "avg_risk": avg_risk,
-        "language_accuracy": language_accuracy,
-    })
+    qs = ScanHistory.objects.filter(user=request.user)
+    return render(request, "detector/analytics.html", build_analytics(qs, "Your scans"))
 
 
-@login_required
+@user_required
+@require_POST
+def report_false_positive(request, scan_id):
+    scan = get_scan_for_user(request, scan_id)
+    scan.reported_false_positive = True
+    scan.save(update_fields=["reported_false_positive"])
+    return redirect('forensic_report', scan_id=scan.id)
+
+
+# ======================= shared report (user: own, admin: any) =======================
+
+@any_login_required
 def forensic_report(request, scan_id):
     scan = get_scan_for_user(request, scan_id)
 
@@ -504,16 +573,7 @@ def forensic_report(request, scan_id):
     return render(request, "detector/forensic_report.html", context)
 
 
-@login_required
-@require_POST
-def report_false_positive(request, scan_id):
-    scan = get_scan_for_user(request, scan_id)
-    scan.reported_false_positive = True
-    scan.save(update_fields=["reported_false_positive"])
-    return redirect('forensic_report', scan_id=scan.id)
-
-
-@login_required
+@any_login_required
 def forensic_report_pdf(request, scan_id):
     scan = get_scan_for_user(request, scan_id)
 
@@ -595,11 +655,11 @@ def forensic_report_pdf(request, scan_id):
     return response
 
 
-# ---------------- admin only ----------------
+# ======================= ADMIN area (no scanner) =======================
 
-@staff_member_required(login_url='/login/')
+@admin_required
 def admin_dashboard(request):
-    total_users = User.objects.count()
+    total_users = User.objects.filter(is_staff=False).count()
     total_scans = ScanHistory.objects.count()
 
     today = timezone.now().date()
@@ -643,3 +703,26 @@ def admin_dashboard(request):
         "model_performance": model_performance,
     }
     return render(request, "detector/admin_dashboard.html", context)
+
+
+@admin_required
+def admin_history(request):
+    selected_user = request.GET.get('user', '')
+    qs = ScanHistory.objects.select_related('user').order_by('-created_at')
+    if selected_user == '__none__':
+        qs = qs.filter(user__isnull=True)
+    elif selected_user:
+        qs = qs.filter(user__username=selected_user)
+
+    users = User.objects.filter(is_staff=False).order_by('username')
+    return render(request, "detector/history.html", {
+        "scans": qs[:100],
+        "users": users,
+        "selected_user": selected_user,
+    })
+
+
+@admin_required
+def admin_analytics(request):
+    qs = ScanHistory.objects.all()
+    return render(request, "detector/analytics.html", build_analytics(qs, "All users"))
