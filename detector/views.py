@@ -2,11 +2,20 @@ import os
 import re
 import io
 import pickle
-from django.shortcuts import render, get_object_or_404
-from django.http import HttpResponse
+from datetime import timedelta
+from django.shortcuts import render, get_object_or_404, redirect
+from django.http import HttpResponse, Http404
+from django.utils import timezone
 from django.utils.html import escape
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.safestring import mark_safe
 from django.db.models import Avg
+from django.views.decorators.http import require_POST
+from django.contrib.auth import login, logout
+from django.contrib.auth.decorators import login_required
+from django.contrib.auth.forms import AuthenticationForm, UserCreationForm
+from django.contrib.auth.models import User
+from django.contrib.admin.views.decorators import staff_member_required
 from tensorflow.keras.models import load_model
 from tensorflow.keras.preprocessing.sequence import pad_sequences
 from reportlab.lib.pagesizes import A4
@@ -54,6 +63,8 @@ FINANCIAL_KEYWORDS = [
 
 SUSPICIOUS_KEYWORDS_IN_DOMAIN = ["verify", "secure", "login", "update", "account", "confirm"]
 
+
+# ---------------- helpers ----------------
 
 def detect_language(text):
     tamil = len(re.findall(r'[\u0B80-\u0BFF]', text))
@@ -152,14 +163,11 @@ def url_analysis_pipeline(urls, trusted_domains_list):
     })
 
     if is_trusted and not pattern_found:
-        classification = "Safe URL"
-        risk4 = False
+        classification, risk4 = "Safe URL", False
     elif pattern_found:
-        classification = "High-Risk URL"
-        risk4 = True
+        classification, risk4 = "High-Risk URL", True
     else:
-        classification = "Unverified URL"
-        risk4 = True
+        classification, risk4 = "Unverified URL", True
     steps.append({"stage": "Threat Classification", "result": classification, "risk": risk4})
 
     url_risk_score = 0
@@ -189,45 +197,80 @@ def highlight_text(text, words):
 
 def get_safety_recommendation(verdict):
     if verdict == "High Risk":
-        return {
-            "title": "⚠ HIGH RISK MESSAGE",
-            "points": [
-                "Do not click the attached link",
-                "Do not share OTP/password",
-                "Verify the sender independently",
-                "Report the message as spam",
-            ]
-        }
+        return {"title": "⚠ HIGH RISK MESSAGE", "points": [
+            "Do not click the attached link",
+            "Do not share OTP/password",
+            "Verify the sender independently",
+            "Report the message as spam",
+        ]}
     elif verdict == "Medium Risk":
-        return {
-            "title": "⚠ MEDIUM RISK MESSAGE",
-            "points": [
-                "Avoid clicking links until verified",
-                "Do not share personal or financial details",
-                "Contact the sender through an official channel",
-                "Mark as suspicious if unsure",
-            ]
-        }
+        return {"title": "⚠ MEDIUM RISK MESSAGE", "points": [
+            "Avoid clicking links until verified",
+            "Do not share personal or financial details",
+            "Contact the sender through an official channel",
+            "Mark as suspicious if unsure",
+        ]}
     elif verdict == "Low Risk":
-        return {
-            "title": "⚠ LOW RISK MESSAGE",
-            "points": [
-                "Double-check the sender's email address",
-                "Avoid sharing sensitive information",
-                "Proceed with normal caution",
-            ]
-        }
+        return {"title": "⚠ LOW RISK MESSAGE", "points": [
+            "Double-check the sender's email address",
+            "Avoid sharing sensitive information",
+            "Proceed with normal caution",
+        ]}
     else:
-        return {
-            "title": "✅ SAFE MESSAGE",
-            "points": [
-                "No suspicious indicators found",
-                "Sender domain is verified and trusted",
-                "No immediate action needed",
-            ]
-        }
+        return {"title": "✅ SAFE MESSAGE", "points": [
+            "No suspicious indicators found",
+            "Sender domain is verified and trusted",
+            "No immediate action needed",
+        ]}
+
+def get_scan_for_user(request, scan_id):
+    """Normal users can open only their own scans. Staff can open any."""
+    scan = get_object_or_404(ScanHistory, id=scan_id)
+    if not request.user.is_staff and scan.user_id != request.user.id:
+        raise Http404("Scan not found")
+    return scan
 
 
+# ---------------- authentication ----------------
+
+def signup_view(request):
+    if request.user.is_authenticated:
+        return redirect('predict_email')
+    if request.method == "POST":
+        form = UserCreationForm(request.POST)
+        if form.is_valid():
+            user = form.save()
+            login(request, user)
+            return redirect('predict_email')
+    else:
+        form = UserCreationForm()
+    return render(request, "detector/signup.html", {"form": form})
+
+
+def login_view(request):
+    if request.user.is_authenticated:
+        return redirect('predict_email')
+    next_url = request.GET.get('next') or request.POST.get('next') or ''
+    if request.method == "POST":
+        form = AuthenticationForm(request, data=request.POST)
+        if form.is_valid():
+            login(request, form.get_user())
+            if next_url and url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()}):
+                return redirect(next_url)
+            return redirect('predict_email')
+    else:
+        form = AuthenticationForm()
+    return render(request, "detector/login.html", {"form": form, "next": next_url})
+
+
+def user_logout(request):
+    logout(request)
+    return redirect('login')
+
+
+# ---------------- main app ----------------
+
+@login_required
 def predict_email(request):
     context = {}
 
@@ -330,7 +373,8 @@ def predict_email(request):
         recommendation = get_safety_recommendation(verdict)
 
         all_flags = sender_flags + url_flags + [f"Urgency word: {w}" for w in urgency_found] + [f"Financial word: {w}" for w in financial_found]
-        ScanHistory.objects.create(
+        scan = ScanHistory.objects.create(
+            user=request.user,
             email_text=email_text[:2000],
             language=language,
             sender_domain=sender_domain or "unknown",
@@ -342,6 +386,7 @@ def predict_email(request):
         )
 
         context = {
+            "scan_id": scan.id,
             "sender_input": sender_input,
             "subject_input": subject_input,
             "body_input": body_input,
@@ -366,18 +411,30 @@ def predict_email(request):
     return render(request, "detector/index.html", context)
 
 
+@login_required
 def scan_history(request):
-    scans = ScanHistory.objects.all().order_by('-created_at')[:50]
+    if request.user.is_staff:
+        scans = ScanHistory.objects.select_related('user').order_by('-created_at')[:50]
+    else:
+        scans = ScanHistory.objects.filter(user=request.user).order_by('-created_at')[:50]
     return render(request, "detector/history.html", {"scans": scans})
 
 
+@login_required
 def threat_analytics(request):
-    total = ScanHistory.objects.count()
-    phishing_detected = ScanHistory.objects.filter(result="Phishing").count()
-    legitimate_count = ScanHistory.objects.filter(result="Legitimate").count()
-    high_risk_count = ScanHistory.objects.filter(verdict="High Risk").count()
+    if request.user.is_staff:
+        qs = ScanHistory.objects.all()
+        scope = "All users"
+    else:
+        qs = ScanHistory.objects.filter(user=request.user)
+        scope = "Your scans"
 
-    avg_risk = ScanHistory.objects.aggregate(avg=Avg('threat_score'))['avg'] or 0
+    total = qs.count()
+    phishing_detected = qs.filter(result="Phishing").count()
+    legitimate_count = qs.filter(result="Legitimate").count()
+    high_risk_count = qs.filter(verdict="High Risk").count()
+
+    avg_risk = qs.aggregate(avg=Avg('threat_score'))['avg'] or 0
     avg_risk = round(avg_risk, 1)
 
     language_accuracy = [
@@ -387,6 +444,7 @@ def threat_analytics(request):
     ]
 
     return render(request, "detector/analytics.html", {
+        "scope": scope,
         "total": total,
         "phishing_detected": phishing_detected,
         "legitimate_count": legitimate_count,
@@ -396,8 +454,9 @@ def threat_analytics(request):
     })
 
 
+@login_required
 def forensic_report(request, scan_id):
-    scan = get_object_or_404(ScanHistory, id=scan_id)
+    scan = get_scan_for_user(request, scan_id)
 
     urgency_found = urgency_flags(scan.email_text)
     financial_found = financial_flags(scan.email_text)
@@ -445,8 +504,18 @@ def forensic_report(request, scan_id):
     return render(request, "detector/forensic_report.html", context)
 
 
+@login_required
+@require_POST
+def report_false_positive(request, scan_id):
+    scan = get_scan_for_user(request, scan_id)
+    scan.reported_false_positive = True
+    scan.save(update_fields=["reported_false_positive"])
+    return redirect('forensic_report', scan_id=scan.id)
+
+
+@login_required
 def forensic_report_pdf(request, scan_id):
-    scan = get_object_or_404(ScanHistory, id=scan_id)
+    scan = get_scan_for_user(request, scan_id)
 
     urgency_found = urgency_flags(scan.email_text)
     financial_found = financial_flags(scan.email_text)
@@ -469,7 +538,7 @@ def forensic_report_pdf(request, scan_id):
     normal_style = styles['Normal']
 
     elements = []
-    elements.append(Paragraph("🛡️ SecureMail AI — Forensic Report", title_style))
+    elements.append(Paragraph("SecureMail AI - Forensic Report", title_style))
     elements.append(Spacer(1, 10))
 
     result_color = colors.HexColor('#b91c1c') if scan.result == "Phishing" else colors.HexColor('#15803d')
@@ -480,6 +549,7 @@ def forensic_report_pdf(request, scan_id):
     meta_data = [
         ["Scan ID", f"#{scan.id}"],
         ["Date & Time", scan.created_at.strftime("%d %b %Y, %H:%M")],
+        ["Scanned by", scan.user.username if scan.user else "Unknown"],
         ["Detected Language", scan.language],
         ["Sender Domain", scan.sender_domain or "Unknown"],
         ["Risk Score", f"{scan.threat_score}/100"],
@@ -487,21 +557,21 @@ def forensic_report_pdf(request, scan_id):
     ]
     meta_table = Table(meta_data, colWidths=[150, 300])
     meta_table.setStyle(TableStyle([
-        ('BACKGROUND', (0,0), (0,-1), colors.HexColor('#f1f5f9')),
-        ('GRID', (0,0), (-1,-1), 0.5, colors.HexColor('#e2e8f0')),
-        ('FONTSIZE', (0,0), (-1,-1), 10),
-        ('PADDING', (0,0), (-1,-1), 8),
+        ('BACKGROUND', (0, 0), (0, -1), colors.HexColor('#f1f5f9')),
+        ('GRID', (0, 0), (-1, -1), 0.5, colors.HexColor('#e2e8f0')),
+        ('FONTSIZE', (0, 0), (-1, -1), 10),
+        ('PADDING', (0, 0), (-1, -1), 8),
     ]))
     elements.append(meta_table)
 
-    elements.append(Paragraph("⚠️ Threat Indicators", heading_style))
+    elements.append(Paragraph("Threat Indicators", heading_style))
     if reasons:
         for r in reasons:
             elements.append(Paragraph(f"• {r}", normal_style))
     else:
         elements.append(Paragraph("No threat indicators found.", normal_style))
 
-    elements.append(Paragraph("🤖 AI Explanation", heading_style))
+    elements.append(Paragraph("AI Explanation", heading_style))
     explanation = (
         f"This email was classified as {scan.result} because the sender domain "
         f"({scan.sender_domain}) is {'verified and trusted' if trusted_flag else 'not recognized as trusted'}"
@@ -511,9 +581,9 @@ def forensic_report_pdf(request, scan_id):
     )
     elements.append(Paragraph(explanation, normal_style))
 
-    elements.append(Paragraph("🛡️ Safety Recommendation", heading_style))
+    elements.append(Paragraph("Safety Recommendation", heading_style))
     rec = get_safety_recommendation(scan.verdict)
-    elements.append(Paragraph(rec["title"], normal_style))
+    elements.append(Paragraph(rec["title"].replace("⚠ ", "").replace("✅ ", ""), normal_style))
     for point in rec["points"]:
         elements.append(Paragraph(f"• {point}", normal_style))
 
@@ -523,3 +593,53 @@ def forensic_report_pdf(request, scan_id):
     response = HttpResponse(buffer, content_type='application/pdf')
     response['Content-Disposition'] = f'attachment; filename="forensic_report_scan_{scan.id}.pdf"'
     return response
+
+
+# ---------------- admin only ----------------
+
+@staff_member_required(login_url='/login/')
+def admin_dashboard(request):
+    total_users = User.objects.count()
+    total_scans = ScanHistory.objects.count()
+
+    today = timezone.now().date()
+    trend_data = []
+    for i in range(6, -1, -1):
+        day = today - timedelta(days=i)
+        count = ScanHistory.objects.filter(created_at__date=day, result="Phishing").count()
+        trend_data.append({"date": day.strftime("%d %b"), "count": count})
+
+    lang_dist = []
+    for lang in ["Tamil", "Malayalam", "Telugu", "English"]:
+        count = ScanHistory.objects.filter(language=lang).count()
+        pct = round((count / total_scans * 100), 1) if total_scans > 0 else 0
+        lang_dist.append({"language": lang, "count": count, "pct": pct})
+
+    risk_dist = []
+    for risk in ["Safe", "Low Risk", "Medium Risk", "High Risk"]:
+        count = ScanHistory.objects.filter(verdict=risk).count()
+        pct = round((count / total_scans * 100), 1) if total_scans > 0 else 0
+        risk_dist.append({"risk": risk, "count": count, "pct": pct})
+
+    fp_qs = ScanHistory.objects.filter(reported_false_positive=True)
+    false_positive_count = fp_qs.count()
+    fp_reports = fp_qs.select_related('user').order_by('-created_at')[:10]
+
+    model_performance = [
+        {"model": "LSTM", "accuracy": "100%", "size": "15.27 MB", "speed": "0.74 ms"},
+        {"model": "BiLSTM", "accuracy": "100%", "size": "15.87 MB", "speed": "1.03 ms"},
+        {"model": "mBERT", "accuracy": "100%", "size": "681.27 MB", "speed": "177.73 ms"},
+        {"model": "XLM-R", "accuracy": "100%", "size": "1076.99 MB", "speed": "150.21 ms"},
+    ]
+
+    context = {
+        "total_users": total_users,
+        "total_scans": total_scans,
+        "trend_data": trend_data,
+        "lang_dist": lang_dist,
+        "risk_dist": risk_dist,
+        "false_positive_count": false_positive_count,
+        "fp_reports": fp_reports,
+        "model_performance": model_performance,
+    }
+    return render(request, "detector/admin_dashboard.html", context)

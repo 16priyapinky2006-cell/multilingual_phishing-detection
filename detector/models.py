@@ -1,6 +1,11 @@
+from django.conf import settings
 from django.db import models
 
 class ScanHistory(models.Model):
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="scans"
+    )
     email_text = models.TextField()
     language = models.CharField(max_length=50, blank=True, null=True)
     sender_domain = models.CharField(max_length=255, blank=True, null=True)
